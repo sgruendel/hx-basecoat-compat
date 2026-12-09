@@ -9,13 +9,14 @@
 //
 // Morph swaps keep matching elements and rewrite their attributes and children, which removes the markers and the
 // markup that initialized components generated, without Basecoat ever seeing the component as added. So initialized
-// component roots are replaced instead of morphed:
-// - An outerMorph swap whose target is a component root becomes an outerHTML swap.
-// - Inside a morph, a new copy of each component root is inserted before the old one, which the morph skips. Being in
-//   the document, the copy receives the elements htmx restores for hx-preserve. The old root is cleaned up and
-//   removed once the morph has run.
-// Basecoat then destroys the old instance and initializes the new element when the deferral lease is released. A
-// component that contains the focused element is left unchanged, so the focus, the caret and any open list survive.
+// component roots are replaced instead of morphed: when the morph reaches one, a copy of its new markup is inserted
+// before it, and the morph skips the old root. Being in the document, the copy receives the elements htmx restores for
+// hx-preserve, and htmx processes it with the rest of the swapped content. The old root is cleaned up and removed once
+// the morph has run. Basecoat then destroys the old instance and initializes the new element when the deferral lease
+// is released.
+//
+// Everything is decided when the morph runs, after any swap delay: a component that contains the focused element is
+// left unchanged, so the focus, the caret and any open list survive, and htmx has already applied hx-morph-skip.
 //
 // Extension hooks, unlike event listeners, still run when the swap removed the source element, so every lease is
 // released. htmx runs htmx:finally:swap even when the swap is cancelled or fails.
@@ -40,25 +41,6 @@
         return null;
     }
 
-    // An initialized Basecoat component root that may be replaced: one without the focus.
-    function isReplaceable(element) {
-        return !!element?.matches?.('[data-basecoat-component]') && !element.contains(document.activeElement);
-    }
-
-    function useOuterHtmlForComponentTargets(tasks) {
-        for (const task of tasks ?? []) {
-            const { swapSpec } = task;
-            const style = typeof swapSpec === 'string' ? swapSpec.trim().split(/\s/, 1)[0] : swapSpec?.style;
-            if (style !== 'outerMorph') continue;
-            const target = typeof task.target === 'string' ? document.querySelector(task.target) : task.target;
-            if (!isReplaceable(target)) continue;
-            task.swapSpec =
-                typeof swapSpec === 'string'
-                    ? swapSpec.replace('outerMorph', 'outerHTML')
-                    : { ...swapSpec, style: 'outerHTML' };
-        }
-    }
-
     // htmx has no public cleanup: process(element, true) cleans up the element's htmx state first, and hx-ignore stops
     // it from initializing the element again.
     function remove(element) {
@@ -68,15 +50,14 @@
     }
 
     htmx.registerExtension('basecoat-compat', {
-        htmx_before_swap(_element, { ctx, tasks }) {
-            useOuterHtmlForComponentTargets(tasks);
+        htmx_before_swap(_element, { ctx }) {
             if (leases.has(ctx)) return;
             const release = deferMutations();
             if (release) leases.set(ctx, release);
         },
         htmx_before_morph_node(oldNode, { newNode }) {
             if (!oldNode.matches?.('[data-basecoat-component]')) return;
-            if (isReplaceable(oldNode)) {
+            if (!oldNode.contains(document.activeElement)) {
                 // Inserting before the old node leaves the morph's position in the old children unchanged.
                 const replacement = newNode.cloneNode(true);
                 oldNode.before(replacement);
@@ -84,12 +65,26 @@
             }
             return false;
         },
-        htmx_before_settle() {
+        htmx_before_settle(target, { newContent }) {
             const pending = skipped;
             skipped = [];
             for (const [oldNode, replacement] of pending) {
-                if (oldNode.isConnected) remove(oldNode);
-                if (replacement.isConnected) htmx.process(replacement);
+                // htmx adds htmx-added to the swapped content and processes it after settling, in this array. Put the
+                // replacement there instead of the old root, unless the replacement is already in it.
+                const index = newContent?.indexOf(oldNode) ?? -1;
+                if (index >= 0) {
+                    if (newContent.includes(replacement)) newContent.splice(index, 1);
+                    else newContent[index] = replacement;
+                }
+                if (oldNode !== target) {
+                    if (oldNode.isConnected) remove(oldNode);
+                    continue;
+                }
+                // An outerMorph target that is a component root: htmx sends the settle events to the target, so keep it
+                // connected until they have been sent, and they still reach its ancestors.
+                queueMicrotask(() => {
+                    if (oldNode.isConnected) remove(oldNode);
+                });
             }
         },
         htmx_finally_swap(_element, { ctx }) {

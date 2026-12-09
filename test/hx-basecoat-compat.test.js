@@ -11,14 +11,11 @@ function load(basecoat) {
     const warnings = [];
     const processed = [];
     const window = { basecoat };
-    const document = {
-        activeElement: null,
-        elements: {},
-        querySelector: (selector) => document.elements[selector] ?? null,
-    };
+    const document = { activeElement: null };
     vm.runInNewContext(source, {
         window,
         document,
+        queueMicrotask,
         console: { warn: (...args) => warnings.push(args.join(' ')) },
         htmx: {
             registerExtension: (name, extension) => extensions.set(name, extension),
@@ -72,10 +69,10 @@ function fakeBasecoat() {
     return basecoat;
 }
 
-const swap = (extension, ctx, tasks = []) => extension.htmx_before_swap(null, { ctx, tasks });
+const swap = (extension, ctx) => extension.htmx_before_swap(null, { ctx, tasks: [] });
 const finish = (extension, ctx) => extension.htmx_finally_swap(null, { ctx });
 const morph = (extension, oldNode, newNode) => extension.htmx_before_morph_node(oldNode, { oldNode, newNode });
-const settle = (extension) => extension.htmx_before_settle(null, {});
+const settle = (extension, target = null, newContent = []) => extension.htmx_before_settle(target, { newContent });
 
 test('registers the swap and morph hooks as basecoat-compat', () => {
     const { extension } = load(fakeBasecoat());
@@ -170,14 +167,42 @@ test('inserts a copy of a morphed component root and removes the old root after 
 
     settle(extension);
     assert.equal(oldNode.isConnected, false);
-    assert.deepEqual(processed, [
-        { element: oldNode, force: true, ignored: true },
-        { element: replacement, force: false, ignored: false },
-    ]);
+    // Cleaned up through htmx without being initialized again. htmx processes the replacement with the swapped content.
+    assert.deepEqual(processed, [{ element: oldNode, force: true, ignored: true }]);
+    assert.equal(replacement.isConnected, true);
     assert.equal(basecoat.active, 1);
 
     finish(extension, ctx);
     assert.equal(basecoat.active, 0);
+});
+
+test('takes a replaced root out of the swapped content', () => {
+    const { extension } = load(fakeBasecoat());
+    const other = node();
+    const oldNode = node({ component: true });
+
+    morph(extension, oldNode, node());
+    const [replacement] = oldNode.insertedBefore;
+    const newContent = [other, replacement, oldNode];
+    settle(extension, null, newContent);
+    assert.deepEqual(newContent, [other, replacement]);
+});
+
+test('replaces an outerMorph target after htmx has sent the settle events to it', async () => {
+    const { extension, processed } = load(fakeBasecoat());
+    const target = node({ component: true });
+
+    morph(extension, target, node());
+    const [replacement] = target.insertedBefore;
+    const newContent = [target];
+    settle(extension, target, newContent);
+    assert.deepEqual(newContent, [replacement]);
+    assert.equal(target.isConnected, true);
+    assert.deepEqual(processed, []);
+
+    await Promise.resolve();
+    assert.equal(target.isConnected, false);
+    assert.deepEqual(processed, [{ element: target, force: true, ignored: true }]);
 });
 
 test('morphs elements that are not component roots normally', () => {
@@ -192,17 +217,21 @@ test('morphs elements that are not component roots normally', () => {
     assert.deepEqual(processed, []);
 });
 
-test('keeps a component that contains the focused element', () => {
+test('keeps a component that contains the focused element when the morph runs', () => {
     const { extension, document, processed } = load(fakeBasecoat());
     const input = {};
     const oldNode = node({ component: true, focused: input });
-    document.activeElement = input;
+    const ctx = {};
 
+    // The focus is checked when the morph runs, not when the swap starts, so swap delays don't matter.
+    swap(extension, ctx);
+    document.activeElement = input;
     assert.equal(morph(extension, oldNode, node()), false);
     settle(extension);
     assert.deepEqual(oldNode.insertedBefore, []);
     assert.equal(oldNode.isConnected, true);
     assert.deepEqual(processed, []);
+    finish(extension, ctx);
 });
 
 test('leaves a component alone that the morph removed', () => {
@@ -224,13 +253,13 @@ test('handles each component in the swap task that morphed it', () => {
     morph(extension, first, node());
     settle(extension);
     assert.equal(first.isConnected, false);
-    assert.equal(processed.length, 2);
+    assert.equal(processed.length, 1);
 
     morph(extension, second, node());
     settle(extension);
     settle(extension);
     assert.equal(second.isConnected, false);
-    assert.equal(processed.length, 4);
+    assert.equal(processed.length, 2);
 });
 
 test('removes the copies of a morph that failed before settling', () => {
@@ -250,43 +279,4 @@ test('removes the copies of a morph that failed before settling', () => {
     assert.equal(oldNode.isConnected, true);
     assert.deepEqual(processed, []);
     assert.equal(basecoat.active, 0);
-});
-
-test('swaps an outerMorph target that is a component root with outerHTML', () => {
-    const { extension, document } = load(fakeBasecoat());
-    const target = node({ component: true });
-    document.elements['#combo'] = target;
-    const swapSpec = { style: 'outerMorph', swap: 10 };
-    const tasks = [
-        { target, swapSpec },
-        { target: '#combo', swapSpec: 'outerMorph swap:10ms' },
-    ];
-
-    swap(extension, {}, tasks);
-    // Copied into this realm: the extension creates the object in its own vm context.
-    assert.deepEqual({ ...tasks[0].swapSpec }, { style: 'outerHTML', swap: 10 });
-    assert.deepEqual(swapSpec, { style: 'outerMorph', swap: 10 });
-    assert.equal(tasks[1].swapSpec, 'outerHTML swap:10ms');
-});
-
-test('keeps other swap styles and targets unchanged', () => {
-    const { extension, document } = load(fakeBasecoat());
-    const input = {};
-    const component = node({ component: true });
-    const focusedComponent = node({ component: true, focused: input });
-    document.activeElement = input;
-    const tasks = [
-        { target: component, swapSpec: { style: 'innerMorph' } },
-        { target: component, swapSpec: { style: 'outerHTML' } },
-        { target: node(), swapSpec: { style: 'outerMorph' } },
-        { target: focusedComponent, swapSpec: { style: 'outerMorph' } },
-        { target: '#missing', swapSpec: { style: 'outerMorph' } },
-    ];
-    const before = tasks.map((task) => task.swapSpec);
-
-    swap(extension, {}, tasks);
-    assert.deepEqual(
-        tasks.map((task) => task.swapSpec),
-        before,
-    );
 });

@@ -28,18 +28,15 @@ children instead. For an initialized component, that removes Basecoat's markers 
 generated, such as a multiselect combobox's chips. Basecoat doesn't re-initialize the component, because its root stays
 in the DOM and is never added again.
 
-So the extension replaces initialized component roots, the elements with `data-basecoat-component`, instead of
-morphing them:
-
-- An `outerMorph` swap whose target is a component root is done as an `outerHTML` swap.
-- Within a morph, each component root is replaced with its new markup from the response. Elements with
-  `hx-preserve` inside it are kept, and htmx cleans up the old element and processes the new one.
-
+So the extension replaces initialized component roots, the elements with `data-basecoat-component`, with their new
+markup from the response instead of morphing them. This includes an `outerMorph` target that is a component root.
+Elements with `hx-preserve` inside a component are kept, and htmx cleans up the old element and processes the new one.
 When the swap has settled, Basecoat destroys the old instance and initializes the new element. A morph still updates
 everything around and between components, and components nested in a replaced component are replaced with it.
 
-A component that contains the focused element is left unchanged, so it keeps the focus, the caret and any open list.
-It doesn't receive the server's changes to it in that swap.
+A component that contains the focused element when the morph runs, after any `swap` delay, is left unchanged, so it
+keeps the focus, the caret and any open list. It doesn't receive the server's changes to it in that swap. Components
+marked with `hx-morph-skip` are left unchanged as well.
 
 ## Requirements
 
