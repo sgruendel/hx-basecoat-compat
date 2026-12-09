@@ -28,23 +28,16 @@ children instead. For an initialized component, that removes Basecoat's markers 
 generated, such as a multiselect combobox's chips. Basecoat doesn't re-initialize the component, because its root stays
 in the DOM and is never added again.
 
-So the extension replaces initialized component roots, the elements with `data-basecoat-component`, with their new
-markup from the response instead of morphing them. This includes an `outerMorph` target that is a component root.
-Elements with `hx-preserve` inside a component are kept, and htmx cleans up the old element and processes the new one.
-When the swap has settled, Basecoat destroys the old instance and initializes the new element. A morph still updates
-everything around and between components, and components nested in a replaced component are replaced with it.
+So when a morph reaches an initialized component root, an element with `data-basecoat-component`, the extension
+replaces it with its new markup from the response. Elements with `hx-preserve` inside it are kept, and htmx cleans up
+the old element and processes the new one. When the swap has settled, Basecoat destroys the old instance and initializes
+the new element. A morph still updates everything around and between components, and components nested in a replaced
+component are replaced with it.
 
-A component that contains the focused element when the morph runs, after any `swap` delay, is left unchanged, so it
-keeps the focus, the caret and any open list. It doesn't receive the server's changes to it in that swap.
+The extension leaves a component unchanged, so it doesn't receive the server's changes in that swap, if the component:
 
-htmx's morph exclusions are kept:
-
-- A component root with `hx-morph-skip` is left unchanged by htmx.
-- A component root with `hx-morph-skip-children` is left to htmx, which updates only its attributes. Basecoat's markers
-  are kept.
-- Elements with `hx-morph-skip` or `hx-morph-skip-children` inside a component are moved into its replacement, in place
-  of the new elements with the same `id`. Give them an `id` that the response repeats: a component with such an element
-  that has no counterpart is left unchanged.
+- contains the focused element when the morph runs. It keeps the focus, the caret and any open list.
+- has `hx-morph-skip` or `hx-morph-skip-children` on its root or on an element inside it.
 
 ## Requirements
 
@@ -92,8 +85,11 @@ does not cover:
 - **Retained component roots.** A swap that keeps an initialized component's root element but replaces or morphs its
   children leaves the component bound to the removed or reset controls. That's an `innerHTML`, `innerMorph` or
   `outerSync` swap whose target is the component root itself, or a boosted `body` swap. Target an element around the
-  component instead, use `outerHTML` or `outerMorph` on the root, or reinitialize the component explicitly, for
-  example with `basecoat.initAll({ force: true })` after the swap, or `basecoat.refresh(element)`.
+  component instead, use `outerHTML` on the root, or reinitialize the component explicitly, for example with
+  `basecoat.initAll({ force: true })` after the swap, or `basecoat.refresh(element)`.
+- **`outerMorph` on a component root.** If the swap target is itself a component root, it's replaced too, but htmx
+  sends the rest of the swap's events, such as `htmx:after:settle`, to `document` instead of the target, and ignores
+  `scroll` and `show` modifiers. Use `outerHTML` to swap a single component.
 - **Manual initialization.** `basecoat.init()`, `initAll()` and `refresh()` are not deferred. Don't call them for
   swapped content before the swap has settled.
 
