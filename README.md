@@ -31,8 +31,10 @@ Without `basecoat.deferMutations()`, the extension logs one warning and leaves s
 ## Install
 
 ```bash
-npm install hx-basecoat-compat
+npm install hx-basecoat-compat htmx.org@next basecoat-css
 ```
+
+htmx 4 is published under npm's `next` tag, so a plain `npm install htmx.org` still installs htmx 2.
 
 ## Usage
 
