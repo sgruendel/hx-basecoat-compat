@@ -11,14 +11,22 @@ function load(basecoat) {
     const warnings = [];
     const processed = [];
     const window = { basecoat };
-    const document = { activeElement: null };
+    const document = {
+        activeElement: null,
+        elements: {},
+        querySelector: (selector) => document.elements[selector] ?? null,
+    };
     vm.runInNewContext(source, {
         window,
         document,
         console: { warn: (...args) => warnings.push(args.join(' ')) },
         htmx: {
             registerExtension: (name, extension) => extensions.set(name, extension),
-            process: (element) => processed.push(element),
+            // Like htmx: does nothing for a disconnected element, and with force cleans up the element first.
+            process(element, force) {
+                if (!element.isConnected) return;
+                processed.push({ element, force: !!force, ignored: element.attributes.has('hx-ignore') });
+            },
         },
     });
     return { extension: extensions.get('basecoat-compat'), warnings, window, document, processed };
@@ -28,12 +36,17 @@ function load(basecoat) {
 function node({ component = false, connected = true, focused = null } = {}) {
     const element = {
         isConnected: connected,
-        replacedWith: null,
+        attributes: new Map(),
+        insertedBefore: [],
         matches: (selector) => component && selector === '[data-basecoat-component]',
-        contains: (other) => other !== null && (other === element || other === focused),
-        cloneNode: (deep) => ({ cloneOf: element, deep }),
-        replaceWith(other) {
-            element.replacedWith = other;
+        contains: (other) => other != null && (other === element || other === focused),
+        cloneNode: (deep) => Object.assign(node({ connected: false }), { cloneOf: element, deep }),
+        setAttribute: (name, value) => element.attributes.set(name, value),
+        before(other) {
+            other.isConnected = element.isConnected;
+            element.insertedBefore.push(other);
+        },
+        remove() {
             element.isConnected = false;
         },
     };
@@ -59,7 +72,7 @@ function fakeBasecoat() {
     return basecoat;
 }
 
-const swap = (extension, ctx) => extension.htmx_before_swap(null, { ctx, tasks: [] });
+const swap = (extension, ctx, tasks = []) => extension.htmx_before_swap(null, { ctx, tasks });
 const finish = (extension, ctx) => extension.htmx_finally_swap(null, { ctx });
 const morph = (extension, oldNode, newNode) => extension.htmx_before_morph_node(oldNode, { oldNode, newNode });
 const settle = (extension) => extension.htmx_before_settle(null, {});
@@ -139,7 +152,7 @@ test('warns once and swaps normally without basecoat.deferMutations()', () => {
     assert.match(warnings[0], /deferMutations\(\) is unavailable/);
 });
 
-test('replaces morphed component roots once the swap task has run', () => {
+test('inserts a copy of a morphed component root and removes the old root after the morph', () => {
     const basecoat = fakeBasecoat();
     const { extension, processed } = load(basecoat);
     const ctx = {};
@@ -148,11 +161,19 @@ test('replaces morphed component roots once the swap task has run', () => {
 
     swap(extension, ctx);
     assert.equal(morph(extension, oldNode, newNode), false);
-    assert.equal(oldNode.replacedWith, null);
+    const [replacement] = oldNode.insertedBefore;
+    assert.equal(replacement.cloneOf, newNode);
+    assert.equal(replacement.deep, true);
+    assert.equal(replacement.isConnected, true);
+    assert.equal(oldNode.isConnected, true);
+    assert.deepEqual(processed, []);
 
     settle(extension);
-    assert.deepEqual(oldNode.replacedWith, { cloneOf: newNode, deep: true });
-    assert.deepEqual(processed, [oldNode.replacedWith]);
+    assert.equal(oldNode.isConnected, false);
+    assert.deepEqual(processed, [
+        { element: oldNode, force: true, ignored: true },
+        { element: replacement, force: false, ignored: false },
+    ]);
     assert.equal(basecoat.active, 1);
 
     finish(extension, ctx);
@@ -166,7 +187,8 @@ test('morphs elements that are not component roots normally', () => {
     assert.equal(morph(extension, oldNode, node()), undefined);
     assert.equal(morph(extension, { nodeType: 3 }, { nodeType: 3 }), undefined);
     settle(extension);
-    assert.equal(oldNode.replacedWith, null);
+    assert.deepEqual(oldNode.insertedBefore, []);
+    assert.equal(oldNode.isConnected, true);
     assert.deepEqual(processed, []);
 });
 
@@ -178,38 +200,40 @@ test('keeps a component that contains the focused element', () => {
 
     assert.equal(morph(extension, oldNode, node()), false);
     settle(extension);
-    assert.equal(oldNode.replacedWith, null);
+    assert.deepEqual(oldNode.insertedBefore, []);
     assert.equal(oldNode.isConnected, true);
     assert.deepEqual(processed, []);
 });
 
-test('does not re-insert a component that the morph removed', () => {
+test('leaves a component alone that the morph removed', () => {
     const { extension, processed } = load(fakeBasecoat());
     const oldNode = node({ component: true });
 
     morph(extension, oldNode, node());
     oldNode.isConnected = false;
+    oldNode.insertedBefore[0].isConnected = false;
     settle(extension);
-    assert.equal(oldNode.replacedWith, null);
     assert.deepEqual(processed, []);
 });
 
-test('replaces each component only in the swap task that morphed it', () => {
+test('handles each component in the swap task that morphed it', () => {
     const { extension, processed } = load(fakeBasecoat());
     const first = node({ component: true });
     const second = node({ component: true });
 
     morph(extension, first, node());
     settle(extension);
+    assert.equal(first.isConnected, false);
+    assert.equal(processed.length, 2);
+
     morph(extension, second, node());
     settle(extension);
     settle(extension);
-    assert.equal(processed.length, 2);
-    assert.notEqual(first.replacedWith, null);
-    assert.notEqual(second.replacedWith, null);
+    assert.equal(second.isConnected, false);
+    assert.equal(processed.length, 4);
 });
 
-test('drops the replacements of a morph that failed before settling', () => {
+test('removes the copies of a morph that failed before settling', () => {
     const basecoat = fakeBasecoat();
     const { extension, processed } = load(basecoat);
     const ctx = {};
@@ -217,9 +241,52 @@ test('drops the replacements of a morph that failed before settling', () => {
 
     swap(extension, ctx);
     morph(extension, oldNode, node());
+    const [replacement] = oldNode.insertedBefore;
     finish(extension, ctx);
+    assert.equal(replacement.isConnected, false);
+    assert.equal(oldNode.isConnected, true);
+
     settle(extension);
-    assert.equal(oldNode.replacedWith, null);
+    assert.equal(oldNode.isConnected, true);
     assert.deepEqual(processed, []);
     assert.equal(basecoat.active, 0);
+});
+
+test('swaps an outerMorph target that is a component root with outerHTML', () => {
+    const { extension, document } = load(fakeBasecoat());
+    const target = node({ component: true });
+    document.elements['#combo'] = target;
+    const swapSpec = { style: 'outerMorph', swap: 10 };
+    const tasks = [
+        { target, swapSpec },
+        { target: '#combo', swapSpec: 'outerMorph swap:10ms' },
+    ];
+
+    swap(extension, {}, tasks);
+    // Copied into this realm: the extension creates the object in its own vm context.
+    assert.deepEqual({ ...tasks[0].swapSpec }, { style: 'outerHTML', swap: 10 });
+    assert.deepEqual(swapSpec, { style: 'outerMorph', swap: 10 });
+    assert.equal(tasks[1].swapSpec, 'outerHTML swap:10ms');
+});
+
+test('keeps other swap styles and targets unchanged', () => {
+    const { extension, document } = load(fakeBasecoat());
+    const input = {};
+    const component = node({ component: true });
+    const focusedComponent = node({ component: true, focused: input });
+    document.activeElement = input;
+    const tasks = [
+        { target: component, swapSpec: { style: 'innerMorph' } },
+        { target: component, swapSpec: { style: 'outerHTML' } },
+        { target: node(), swapSpec: { style: 'outerMorph' } },
+        { target: focusedComponent, swapSpec: { style: 'outerMorph' } },
+        { target: '#missing', swapSpec: { style: 'outerMorph' } },
+    ];
+    const before = tasks.map((task) => task.swapSpec);
+
+    swap(extension, {}, tasks);
+    assert.deepEqual(
+        tasks.map((task) => task.swapSpec),
+        before,
+    );
 });

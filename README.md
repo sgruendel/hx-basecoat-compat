@@ -28,10 +28,15 @@ children instead. For an initialized component, that removes Basecoat's markers 
 generated, such as a multiselect combobox's chips. Basecoat doesn't re-initialize the component, because its root stays
 in the DOM and is never added again.
 
-So the extension doesn't morph initialized component roots, the elements with `data-basecoat-component`. Once the
-morph has run, it replaces each of them with its new markup from the response and lets htmx process it. When the swap
-has settled, Basecoat destroys the old instance and initializes the new element. A morph still updates everything
-around and between components, and components nested in a replaced component are replaced with it.
+So the extension replaces initialized component roots, the elements with `data-basecoat-component`, instead of
+morphing them:
+
+- An `outerMorph` swap whose target is a component root is done as an `outerHTML` swap.
+- Within a morph, each component root is replaced with its new markup from the response. Elements with
+  `hx-preserve` inside it are kept, and htmx cleans up the old element and processes the new one.
+
+When the swap has settled, Basecoat destroys the old instance and initializes the new element. A morph still updates
+everything around and between components, and components nested in a replaced component are replaced with it.
 
 A component that contains the focused element is left unchanged, so it keeps the focus, the caret and any open list.
 It doesn't receive the server's changes to it in that swap.
@@ -79,9 +84,11 @@ htmx 4 extensions apply to the whole page once loaded. If you restrict extension
 The extension fixes _when_ new components initialize, and replaces components that a morph would update in place. It
 does not cover:
 
-- **Retained component roots.** Any other swap that keeps an initialized component's root element but replaces its
-  children, such as a boosted `body` swap, leaves the component bound to the removed controls. Reinitialize those
-  explicitly, for example with `basecoat.initAll({ force: true })` after the swap, or `basecoat.refresh(element)`.
+- **Retained component roots.** A swap that keeps an initialized component's root element but replaces or morphs its
+  children leaves the component bound to the removed or reset controls. That's an `innerHTML`, `innerMorph` or
+  `outerSync` swap whose target is the component root itself, or a boosted `body` swap. Target an element around the
+  component instead, use `outerHTML` or `outerMorph` on the root, or reinitialize the component explicitly, for
+  example with `basecoat.initAll({ force: true })` after the swap, or `basecoat.refresh(element)`.
 - **Manual initialization.** `basecoat.init()`, `initAll()` and `refresh()` are not deferred. Don't call them for
   swapped content before the swap has settled.
 

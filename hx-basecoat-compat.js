@@ -8,8 +8,12 @@
 // automatic component initialization and cleanup until a swap has settled, using basecoat.deferMutations().
 //
 // Morph swaps keep matching elements and rewrite their attributes and children, which removes the markers and the
-// markup that initialized components generated, without Basecoat ever seeing the component as added. So morphs skip
-// initialized component roots, and each one is replaced with its new markup as soon as its swap task has run.
+// markup that initialized components generated, without Basecoat ever seeing the component as added. So initialized
+// component roots are replaced instead of morphed:
+// - An outerMorph swap whose target is a component root becomes an outerHTML swap.
+// - Inside a morph, a new copy of each component root is inserted before the old one, which the morph skips. Being in
+//   the document, the copy receives the elements htmx restores for hx-preserve. The old root is cleaned up and
+//   removed once the morph has run.
 // Basecoat then destroys the old instance and initializes the new element when the deferral lease is released. A
 // component that contains the focused element is left unchanged, so the focus, the caret and any open list survive.
 //
@@ -21,9 +25,9 @@
 //==========================================================
 (() => {
     const leases = new WeakMap();
-    // [oldNode, newNode] pairs from the morph that is running. htmx:before:morph:node does not receive the swap
-    // context, but a morph runs synchronously within its swap task, right before that task's htmx:before:settle.
-    let replacements = [];
+    // Component roots the running morph skipped. htmx:before:morph:node does not receive the swap context, but a morph
+    // runs synchronously within its swap task, right before that task's htmx:before:settle.
+    let skipped = [];
     let warned = false;
 
     function deferMutations() {
@@ -36,31 +40,64 @@
         return null;
     }
 
+    // An initialized Basecoat component root that may be replaced: one without the focus.
+    function isReplaceable(element) {
+        return !!element?.matches?.('[data-basecoat-component]') && !element.contains(document.activeElement);
+    }
+
+    function useOuterHtmlForComponentTargets(tasks) {
+        for (const task of tasks ?? []) {
+            const { swapSpec } = task;
+            const style = typeof swapSpec === 'string' ? swapSpec.trim().split(/\s/, 1)[0] : swapSpec?.style;
+            if (style !== 'outerMorph') continue;
+            const target = typeof task.target === 'string' ? document.querySelector(task.target) : task.target;
+            if (!isReplaceable(target)) continue;
+            task.swapSpec =
+                typeof swapSpec === 'string'
+                    ? swapSpec.replace('outerMorph', 'outerHTML')
+                    : { ...swapSpec, style: 'outerHTML' };
+        }
+    }
+
+    // htmx has no public cleanup: process(element, true) cleans up the element's htmx state first, and hx-ignore stops
+    // it from initializing the element again.
+    function remove(element) {
+        element.setAttribute('hx-ignore', '');
+        htmx.process(element, true);
+        element.remove();
+    }
+
     htmx.registerExtension('basecoat-compat', {
-        htmx_before_swap(_element, { ctx }) {
+        htmx_before_swap(_element, { ctx, tasks }) {
+            useOuterHtmlForComponentTargets(tasks);
             if (leases.has(ctx)) return;
             const release = deferMutations();
             if (release) leases.set(ctx, release);
         },
         htmx_before_morph_node(oldNode, { newNode }) {
             if (!oldNode.matches?.('[data-basecoat-component]')) return;
-            if (!oldNode.contains(document.activeElement)) replacements.push([oldNode, newNode.cloneNode(true)]);
+            if (isReplaceable(oldNode)) {
+                // Inserting before the old node leaves the morph's position in the old children unchanged.
+                const replacement = newNode.cloneNode(true);
+                oldNode.before(replacement);
+                skipped.push([oldNode, replacement]);
+            }
             return false;
         },
         htmx_before_settle() {
-            const pending = replacements;
-            replacements = [];
-            for (const [oldNode, newNode] of pending) {
-                // The morph may have removed the component after all, for example together with an ancestor.
-                if (!oldNode.isConnected) continue;
-                oldNode.replaceWith(newNode);
-                htmx.process(newNode);
+            const pending = skipped;
+            skipped = [];
+            for (const [oldNode, replacement] of pending) {
+                if (oldNode.isConnected) remove(oldNode);
+                if (replacement.isConnected) htmx.process(replacement);
             }
         },
         htmx_finally_swap(_element, { ctx }) {
-            // A morph that threw never reached htmx:before:settle. Its skipped components are unchanged and still
-            // initialized, so drop their replacements.
-            replacements = [];
+            // A morph that threw never reached htmx:before:settle. The old roots it skipped are unchanged and still
+            // initialized, so remove their copies instead.
+            const pending = skipped;
+            skipped = [];
+            for (const [, replacement] of pending) replacement.remove();
             const release = leases.get(ctx);
             leases.delete(ctx);
             release?.();
