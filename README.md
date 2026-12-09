@@ -35,8 +35,16 @@ When the swap has settled, Basecoat destroys the old instance and initializes th
 everything around and between components, and components nested in a replaced component are replaced with it.
 
 A component that contains the focused element when the morph runs, after any `swap` delay, is left unchanged, so it
-keeps the focus, the caret and any open list. It doesn't receive the server's changes to it in that swap. Components
-marked with `hx-morph-skip` are left unchanged as well.
+keeps the focus, the caret and any open list. It doesn't receive the server's changes to it in that swap.
+
+htmx's morph exclusions are kept:
+
+- A component root with `hx-morph-skip` is left unchanged by htmx.
+- A component root with `hx-morph-skip-children` is left to htmx, which updates only its attributes. Basecoat's markers
+  are kept.
+- Elements with `hx-morph-skip` or `hx-morph-skip-children` inside a component are moved into its replacement, in place
+  of the new elements with the same `id`. Give them an `id` that the response repeats: a component with such an element
+  that has no counterpart is left unchanged.
 
 ## Requirements
 

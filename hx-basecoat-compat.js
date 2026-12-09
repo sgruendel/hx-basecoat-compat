@@ -15,8 +15,13 @@
 // the morph has run. Basecoat then destroys the old instance and initializes the new element when the deferral lease
 // is released.
 //
-// Everything is decided when the morph runs, after any swap delay: a component that contains the focused element is
-// left unchanged, so the focus, the caret and any open list survive, and htmx has already applied hx-morph-skip.
+// Everything is decided when the morph runs, after any swap delay, and respects htmx's morph exclusions:
+// - A component that contains the focused element is left unchanged, so the focus, the caret and any open list
+//   survive.
+// - htmx itself leaves a component root with hx-morph-skip unchanged. One with hx-morph-skip-children is left to
+//   htmx, which updates only its attributes: Basecoat's markers are kept.
+// - Elements with hx-morph-skip or hx-morph-skip-children inside a component are moved into its copy, in place of
+//   the new elements with the same id. A component with such an element that has no counterpart is left unchanged.
 //
 // Extension hooks, unlike event listeners, still run when the swap removed the source element, so every lease is
 // released. htmx runs htmx:finally:swap even when the swap is cancelled or fails.
@@ -30,6 +35,7 @@
     // runs synchronously within its swap task, right before that task's htmx:before:settle.
     let skipped = [];
     let warned = false;
+    const componentRoot = '[data-basecoat-component]';
 
     function deferMutations() {
         const basecoat = window.basecoat;
@@ -49,6 +55,34 @@
         element.remove();
     }
 
+    // Pairs each outermost element in oldNode that htmx's morph would leave alone with its counterpart in replacement,
+    // by id. Returns null if one of them has no counterpart.
+    function pairExcluded(oldNode, replacement) {
+        const selector = [htmx.config.morphSkip, htmx.config.morphSkipChildren].filter(Boolean).join(',');
+        if (!selector) return [];
+        const pairs = [];
+        for (const element of oldNode.querySelectorAll(selector)) {
+            if (pairs.some(([outer]) => outer.contains(element))) continue;
+            const counterpart = element.id && replacement.querySelector(`[id="${CSS.escape(element.id)}"]`);
+            if (!counterpart || counterpart.tagName !== element.tagName) return null;
+            pairs.push([element, counterpart]);
+        }
+        return pairs;
+    }
+
+    // htmx applies scroll and show modifiers to the swap target. For a replaced outerMorph target, apply those that
+    // used the target itself to its replacement as well.
+    function scrollLikeHtmx(swapSpec, element) {
+        if (typeof swapSpec !== 'object' || !swapSpec) return;
+        if (!swapSpec.scrollTarget) {
+            if (swapSpec.scroll === 'top') element.scrollTop = 0;
+            else if (swapSpec.scroll === 'bottom') element.scrollTop = element.scrollHeight;
+        }
+        if (!swapSpec.showTarget && (swapSpec.show === 'top' || swapSpec.show === 'bottom')) {
+            element.scrollIntoView?.(swapSpec.show === 'top');
+        }
+    }
+
     htmx.registerExtension('basecoat-compat', {
         htmx_before_swap(_element, { ctx }) {
             if (leases.has(ctx)) return;
@@ -56,19 +90,32 @@
             if (release) leases.set(ctx, release);
         },
         htmx_before_morph_node(oldNode, { newNode }) {
-            if (!oldNode.matches?.('[data-basecoat-component]')) return;
-            if (!oldNode.contains(document.activeElement)) {
-                // Inserting before the old node leaves the morph's position in the old children unchanged.
-                const replacement = newNode.cloneNode(true);
-                oldNode.before(replacement);
-                skipped.push([oldNode, replacement]);
-            }
+            if (!oldNode.matches?.(componentRoot)) return;
+            // htmx has already left a root with hx-morph-skip alone. Let it update the attributes of one with
+            // hx-morph-skip-children, keeping the markers (htmx_before_morph_attr).
+            const skipChildren = htmx.config.morphSkipChildren;
+            if (skipChildren && oldNode.matches(skipChildren)) return;
+            if (oldNode.contains(document.activeElement)) return false;
+            const replacement = newNode.cloneNode(true);
+            const excluded = pairExcluded(oldNode, replacement);
+            if (!excluded) return false;
+            // Inserting before the old node leaves the morph's position in the old children unchanged.
+            oldNode.before(replacement);
+            skipped.push({ oldNode, replacement, excluded });
             return false;
         },
-        htmx_before_settle(target, { newContent }) {
+        htmx_before_morph_attr(element, { attrName, newValue }) {
+            if (newValue !== null || !element.matches?.(componentRoot)) return;
+            const name = element.getAttribute('data-basecoat-component');
+            if (attrName === 'data-basecoat-component' || attrName === `data-${name}-initialized`) return false;
+        },
+        htmx_before_settle(target, { task, newContent }) {
             const pending = skipped;
             skipped = [];
-            for (const [oldNode, replacement] of pending) {
+            for (const { oldNode, replacement, excluded } of pending) {
+                // The morph may have removed the component after all, for example together with an ancestor.
+                if (!oldNode.isConnected) continue;
+                for (const [element, counterpart] of excluded) counterpart.replaceWith(element);
                 // htmx adds htmx-added to the swapped content and processes it after settling, in this array. Put the
                 // replacement there instead of the old root, unless the replacement is already in it.
                 const index = newContent?.indexOf(oldNode) ?? -1;
@@ -77,13 +124,17 @@
                     else newContent[index] = replacement;
                 }
                 if (oldNode !== target) {
-                    if (oldNode.isConnected) remove(oldNode);
+                    remove(oldNode);
                     continue;
                 }
-                // An outerMorph target that is a component root: htmx sends the settle events to the target, so keep it
-                // connected until they have been sent, and they still reach its ancestors.
+                // An outerMorph target that is a component root. htmx sends the settle events to the target and then
+                // applies scroll and show modifiers to it, so keep it connected until then: the events still reach its
+                // ancestors. The task's target is what htmx sends the remaining swap events to, if the target was
+                // also the source element.
+                if (task) task.target = replacement;
                 queueMicrotask(() => {
                     if (oldNode.isConnected) remove(oldNode);
+                    scrollLikeHtmx(task?.swapSpec, replacement);
                 });
             }
         },
@@ -92,7 +143,7 @@
             // initialized, so remove their copies instead.
             const pending = skipped;
             skipped = [];
-            for (const [, replacement] of pending) replacement.remove();
+            for (const { replacement } of pending) replacement.remove();
             const release = leases.get(ctx);
             leases.delete(ctx);
             release?.();
