@@ -1,0 +1,72 @@
+# hx-basecoat-compat
+
+[![CI](https://github.com/sgruendel/hx-basecoat-compat/actions/workflows/ci.yaml/badge.svg)](https://github.com/sgruendel/hx-basecoat-compat/actions/workflows/ci.yaml)
+[![npm version](https://img.shields.io/npm/v/hx-basecoat-compat.svg)](https://www.npmjs.com/package/hx-basecoat-compat)
+
+[htmx 4](https://four.htmx.org/) extension that lets [Basecoat UI](https://basecoatui.com/) components survive htmx
+settling.
+
+## The problem
+
+For `innerHTML` and `outerHTML` swaps, htmx inserts the new content, waits for a settle delay, and then restores the
+response's attributes on elements whose IDs match the previous DOM. Basecoat's `MutationObserver` initializes new
+components during that delay, so the restore removes the markers Basecoat added, such as
+`data-select-initialized` and `data-basecoat-component`
+([htmx#4167](https://github.com/bigskysoftware/htmx/issues/4167)). The component may still open, but later
+initialization and cleanup go wrong.
+
+This extension holds a `basecoat.deferMutations()` lease from `htmx:before:swap` until `htmx:finally:swap`. Basecoat
+keeps observing the DOM meanwhile and initializes new components, and cleans up removed ones, once the swap has
+settled. Like [hx-alpine-compat](https://four.htmx.org/extensions/hx-alpine-compat), it uses extension hooks rather
+than event listeners, so the lease is also released when the swap removed the element that triggered it, or when the
+swap is cancelled or fails.
+
+## Requirements
+
+- [htmx](https://four.htmx.org/) 4
+- [basecoat-css](https://www.npmjs.com/package/basecoat-css) 1.4.1 or later, which provides `basecoat.deferMutations()`
+
+Without `basecoat.deferMutations()`, the extension logs one warning and leaves swaps unchanged.
+
+## Install
+
+```bash
+npm install hx-basecoat-compat
+```
+
+## Usage
+
+Load the extension after htmx. Basecoat may load before or after it.
+
+With a bundler:
+
+```js
+import 'htmx.org';
+import 'basecoat-css/all';
+import 'hx-basecoat-compat';
+```
+
+With script tags:
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/htmx.org@4/dist/htmx.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/basecoat-css@1/dist/js/all.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/hx-basecoat-compat@1/hx-basecoat-compat.js"></script>
+```
+
+htmx 4 extensions apply to the whole page once loaded. If you restrict extensions with `htmx.config.extensions`, add
+`basecoat-compat` to the list.
+
+## Limitations
+
+The extension fixes _when_ new components initialize. It does not cover:
+
+- **Retained component roots.** A swap that keeps an initialized component's root element but replaces its children,
+  such as a boosted `body` swap, leaves the component bound to the removed controls. Reinitialize those explicitly,
+  for example with `basecoat.initAll({ force: true })` after the swap, or `basecoat.refresh(element)`.
+- **Manual initialization.** `basecoat.init()`, `initAll()` and `refresh()` are not deferred. Don't call them for
+  swapped content before the swap has settled.
+
+## License
+
+[MIT](LICENSE)

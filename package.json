@@ -1,0 +1,36 @@
+{
+  "name": "hx-basecoat-compat",
+  "version": "1.0.0",
+  "description": "htmx 4 extension that defers Basecoat UI component initialization until swaps have settled.",
+  "author": "Stefan Gründel",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sgruendel/hx-basecoat-compat.git"
+  },
+  "bugs": {
+    "url": "https://github.com/sgruendel/hx-basecoat-compat/issues"
+  },
+  "homepage": "https://github.com/sgruendel/hx-basecoat-compat#readme",
+  "keywords": [
+    "htmx",
+    "htmx-extension",
+    "basecoat",
+    "basecoat-ui",
+    "shadcn"
+  ],
+  "main": "hx-basecoat-compat.js",
+  "files": [
+    "hx-basecoat-compat.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "prepublishOnly": "npm test"
+  },
+  "peerDependencies": {
+    "basecoat-css": "^1.4.1",
+    "htmx.org": "^4.0.0"
+  }
+}
