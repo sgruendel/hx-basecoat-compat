@@ -84,14 +84,21 @@ does not cover:
 
 - **Retained component roots.** A swap that keeps an initialized component's root element but replaces or morphs its
   children leaves the component bound to the removed or reset controls. That's an `innerHTML`, `innerMorph` or
-  `outerSync` swap whose target is the component root itself, or a boosted `body` swap. Target an element around the
-  component instead, use `outerHTML` on the root, or reinitialize the component explicitly, for example with
-  `basecoat.initAll({ force: true })` after the swap, or `basecoat.refresh(element)`.
+  `outerSync` swap whose target is the component root itself. Target an element around the component instead, use
+  `outerHTML` on the root, or reinitialize the component explicitly with `basecoat.refresh(element)` after the swap.
+  Boosted navigation and history restore replace every child of `body`, so they're affected only if `body` itself is a
+  component root.
 - **`outerMorph` on a component root.** If the swap target is itself a component root, it's replaced too, but htmx
   sends the rest of the swap's events, such as `htmx:after:settle`, to `document` instead of the target, and ignores
   `scroll` and `show` modifiers. Use `outerHTML` to swap a single component.
 - **Manual initialization.** `basecoat.init()`, `initAll()` and `refresh()` are not deferred. Don't call them for
   swapped content before the swap has settled.
+
+## Development
+
+`npm test` runs the unit tests and the integration tests, which run the extension with the installed htmx and Basecoat
+core in jsdom. The extension relies on htmx behavior that htmx doesn't document, so CI also runs the tests weekly
+against the latest htmx 4 and Basecoat 1 releases.
 
 ## License
 

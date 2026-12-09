@@ -3,10 +3,18 @@ name: CI
 on:
   push:
   pull_request:
+  # Catches htmx and Basecoat releases that change behavior the extension relies on.
+  schedule:
+    - cron: '0 6 * * 1'
 
 jobs:
   test:
     runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        dependencies: [locked, latest]
 
     steps:
       - name: Check out repository
@@ -16,6 +24,13 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 24
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Update htmx and Basecoat to their latest releases
+        if: matrix.dependencies == 'latest'
+        run: npm install --no-save htmx.org@^4 basecoat-css@^1
 
       - name: Run tests
         run: npm test
