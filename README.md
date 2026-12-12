@@ -84,8 +84,9 @@ does not cover:
 
 - **Retained component roots.** A swap that keeps an initialized component's root element but replaces or morphs its
   children leaves the component bound to the removed or reset controls. That's an `innerHTML`, `innerMorph` or
-  `outerSync` swap whose target is the component root itself. Target an element around the component instead, use
-  `outerHTML` on the root, or reinitialize the component explicitly with `basecoat.refresh(element)` after the swap.
+  `outerSync` swap whose target is the component root itself. Target a wrapper around the component or use
+  `outerHTML` on the root so Basecoat can bind the new controls. `basecoat.refresh(element)` is component-specific.
+  For example, a popover's refresh updates the original content's inert state and leaves the new button unbound.
   Boosted navigation and history restore replace every child of `body`, so they're affected only if `body` itself is a
   component root.
 - **`outerMorph` on a component root.** If the swap target is itself a component root, it's replaced too, but htmx
