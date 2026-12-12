@@ -114,6 +114,28 @@ test('releases overlapping swaps independently', () => {
     assert.equal(basecoat.active, 0);
 });
 
+test('rescans after the last overlapping swap releases its lease if a morph settled', () => {
+    const basecoat = fakeBasecoat();
+    const scans = [];
+    basecoat.initAll = () => scans.push(basecoat.active);
+    const { extension } = load(basecoat);
+    const first = {};
+    const second = {};
+
+    swap(extension, first);
+    swap(extension, second);
+    extension.htmx_after_settle(null, { task: { swapSpec: { style: 'innerMorph' } } });
+    finish(extension, first);
+    assert.deepEqual(scans, []);
+    finish(extension, second);
+    assert.deepEqual(scans, [0]);
+
+    swap(extension, first);
+    extension.htmx_after_settle(null, { task: { swapSpec: { style: 'innerHTML' } } });
+    finish(extension, first);
+    assert.deepEqual(scans, [0]);
+});
+
 test('ignores repeated or unmatched finally hooks', () => {
     const basecoat = fakeBasecoat();
     const { extension } = load(basecoat);

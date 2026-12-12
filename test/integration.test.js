@@ -65,6 +65,29 @@ async function load(t, body, pages = {}) {
     return { window, document, htmx, destroyed, requests, instance, swap };
 }
 
+for (const style of ['innerMorph', 'outerMorph']) {
+    test(`${style} initializes a placeholder morphed into Basecoat tabs`, async (t) => {
+        const { window, document, swap } = await load(t, '<main><div id="pane">Loading</div></main>');
+        window.eval(readFileSync(new URL('../node_modules/basecoat-css/dist/js/tabs.js', import.meta.url), 'utf8'));
+        const pane = document.getElementById('pane');
+        const tabs = `<div id="pane" class="tabs">
+            <div role="tablist">
+                <button role="tab" aria-controls="one">One</button>
+                <button role="tab" aria-controls="two">Two</button>
+            </div>
+            <div id="one" role="tabpanel">First</div>
+            <div id="two" role="tabpanel" hidden>Second</div>
+        </div>`;
+
+        await swap('main', style, style === 'innerMorph' ? tabs : `<main>${tabs}</main>`);
+
+        assert.equal(document.getElementById('pane'), pane);
+        pane.querySelectorAll('button')[1].click();
+        assert.equal(document.getElementById('one').hidden, true);
+        assert.equal(document.getElementById('two').hidden, false);
+    });
+}
+
 test('outerMorph on a container replaces and re-initializes the components in it', async (t) => {
     const { document, destroyed, instance, swap } = await load(
         t,

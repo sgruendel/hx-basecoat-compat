@@ -22,6 +22,8 @@
 //==========================================================
 (() => {
     const leases = new WeakMap();
+    let activeSwaps = 0;
+    let needsScan = false;
     // [oldNode, replacement] pairs from the running morph. htmx:before:morph:node does not receive the swap context, but
     // a morph runs synchronously within its swap task, right before that task's htmx:before:settle.
     let skipped = [];
@@ -48,7 +50,10 @@
         htmx_before_swap(_element, { ctx }) {
             if (leases.has(ctx)) return;
             const release = deferMutations();
-            if (release) leases.set(ctx, release);
+            if (release) {
+                leases.set(ctx, release);
+                activeSwaps++;
+            }
         },
         htmx_before_morph_node(oldNode, { newNode }) {
             if (!oldNode.matches?.('[data-basecoat-component]')) return;
@@ -74,12 +79,24 @@
                 if (oldNode === target) htmx.process(replacement);
             }
         },
+        htmx_after_settle(_target, { task }) {
+            // A retained element can start matching a component selector through attribute changes alone.
+            const style = task.swapSpec.style;
+            if (activeSwaps && (style === 'innerMorph' || style === 'outerMorph')) needsScan = true;
+        },
         htmx_finally_swap(_element, { ctx }) {
             // A morph that threw never reached htmx:before:settle: keep the old roots, which it left unchanged.
             for (const [, replacement] of skipped.splice(0)) replacement.remove();
             const release = leases.get(ctx);
+            if (!release) return;
             leases.delete(ctx);
-            release?.();
+            activeSwaps--;
+            release();
+            // initAll() bypasses mutation deferral. Wait for every overlapping swap to finish.
+            if (!activeSwaps && needsScan) {
+                needsScan = false;
+                window.basecoat.initAll();
+            }
         },
     });
 })();

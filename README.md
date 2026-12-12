@@ -34,6 +34,11 @@ the old element and processes the new one. When the swap has settled, Basecoat d
 the new element. A morph still updates everything around and between components, and components nested in a replaced
 component are replaced with it.
 
+When a morph turns an existing element into a component (for example, a loading placeholder becomes `.tabs`),
+Basecoat's observer can miss the change because the root stayed in place. After all overlapping swaps finish,
+the extension calls `basecoat.initAll()` once to scan the document for uninitialized components. This explicit scan
+also runs if your application holds a separate mutation deferral lease.
+
 The extension leaves a component unchanged, so it doesn't receive the server's changes in that swap, if the component:
 
 - contains the focused element when the morph runs. It keeps the focus, the caret and any open list.
