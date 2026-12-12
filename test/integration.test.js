@@ -138,6 +138,25 @@ test('keeps hx-preserve elements inside a replaced component', async (t) => {
     assert.equal(instance(widget), 2);
 });
 
+test('respects configured morph exclusions on component roots and descendants', async (t) => {
+    const { document, htmx, instance, swap } = await load(
+        t,
+        `<main>
+            <div class="widget"><input class="keep"></div>
+            <div class="widget frozen">old</div>
+            <div class="widget" hx-morph-skip-children>old</div>
+        </main>`,
+    );
+    htmx.config.morphSkip = '.keep';
+    htmx.config.morphSkipChildren = '.frozen';
+    const input = document.querySelector('input');
+
+    await swap('main', 'innerMorph', '<div class="widget">new</div>'.repeat(3));
+
+    assert.equal(document.querySelector('input'), input);
+    assert.deepEqual([...document.querySelectorAll('.widget')].map(instance), [1, 2, 4]);
+});
+
 test('cleans up htmx in the old component and processes the replacement', async (t) => {
     const { window, document, requests, swap } = await load(
         t,

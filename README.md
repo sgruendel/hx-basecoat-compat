@@ -37,7 +37,8 @@ component are replaced with it.
 The extension leaves a component unchanged, so it doesn't receive the server's changes in that swap, if the component:
 
 - contains the focused element when the morph runs. It keeps the focus, the caret and any open list.
-- has `hx-morph-skip` or `hx-morph-skip-children` on its root or on an element inside it.
+- matches `htmx.config.morphSkip` or `htmx.config.morphSkipChildren` on its root or a descendant. The default
+  selectors are `[hx-morph-skip]` and `[hx-morph-skip-children]`.
 
 ## Requirements
 

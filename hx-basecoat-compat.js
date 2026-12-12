@@ -38,9 +38,10 @@
     }
 
     function keepUnchanged(element) {
-        const excluded = '[hx-morph-skip],[hx-morph-skip-children]';
-        return (
-            element.contains(document.activeElement) || element.matches(excluded) || !!element.querySelector(excluded)
+        if (element.contains(document.activeElement)) return true;
+        const { morphSkip, morphSkipChildren } = htmx.config;
+        return [morphSkip, morphSkipChildren].some(
+            (selector) => selector && (element.matches(selector) || element.querySelector(selector)),
         );
     }
 

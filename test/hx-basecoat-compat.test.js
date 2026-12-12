@@ -17,6 +17,7 @@ function load(basecoat) {
         document,
         console: { warn: (...args) => warnings.push(args.join(' ')) },
         htmx: {
+            config: { morphSkip: '[hx-morph-skip]', morphSkipChildren: '[hx-morph-skip-children]' },
             registerExtension: (name, extension) => extensions.set(name, extension),
             // Like htmx: does nothing for a disconnected element, and with force cleans up the element first.
             process(element, force) {
