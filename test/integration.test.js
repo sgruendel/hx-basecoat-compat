@@ -121,6 +121,42 @@ test('innerMorph leaves a component with the focus unchanged', async (t) => {
     assert.deepEqual(destroyed, [1]);
 });
 
+test('a focused popover keeps preserved inputs and their original order', async (t) => {
+    const { window, document, swap } = await load(t, '<main></main>');
+    window.eval(readFileSync(new URL('../node_modules/basecoat-css/dist/js/popover.js', import.meta.url), 'utf8'));
+    const popover = (inputs) => `<div class="popover" id="editor">
+        <button aria-expanded="false">Edit</button>
+        <div data-popover aria-hidden="true">${inputs}<span>End</span></div>
+    </div>`;
+    const title = '<input id="title" hx-preserve>';
+    const note = '<input id="note" hx-preserve>';
+    await swap('main', 'innerHTML', popover(title + note));
+    const button = document.querySelector('button');
+    button.click();
+    const inputs = [...document.querySelectorAll('input')];
+    inputs[1].value = 'draft';
+
+    await swap('main', 'innerMorph', popover(note + title));
+
+    assert.equal(document.activeElement, button);
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    const content = document.querySelector('[data-popover]');
+    assert.equal(content.children[0], inputs[0]);
+    assert.equal(content.children[1], inputs[1]);
+    assert.equal(content.children[1].value, 'draft');
+});
+
+test('keeps preserved controls when the component skips its children', async (t) => {
+    const html = '<div class="widget" hx-morph-skip-children><input id="note" hx-preserve></div>';
+    const { document, instance, swap } = await load(t, `<main>${html}</main>`);
+    const note = document.getElementById('note');
+
+    await swap('main', 'outerMorph', `<main>${html}</main>`);
+
+    assert.equal(instance(document.querySelector('.widget')), 1);
+    assert.equal(document.getElementById('note'), note);
+});
+
 test('keeps hx-preserve elements inside a replaced component', async (t) => {
     const { document, instance, swap } = await load(
         t,

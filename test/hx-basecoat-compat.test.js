@@ -41,6 +41,7 @@ function node({ component = false, matching = [], focused = null, descendants = 
                 .some((part) => (part === '[data-basecoat-component]' && component) || matching.includes(part)),
         contains: (other) => other != null && (other === element || other === focused),
         querySelector: (selector) => descendants.find((descendant) => descendant.matches(selector)) ?? null,
+        querySelectorAll: (selector) => descendants.filter((descendant) => descendant.matches(selector)),
         cloneNode: (deep) => Object.assign(node(), { isConnected: false, cloneOf: element, deep }),
         setAttribute: (name, value) => element.attributes.set(name, value),
         before(other) {

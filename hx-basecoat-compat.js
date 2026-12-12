@@ -44,9 +44,40 @@
         );
     }
 
+    // htmx extracts preserved elements before the morph. A skipped component never receives the placeholders
+    // htmx uses to put them back. Key by the response nodes so overlapping swaps keep independent positions.
+    const positions = new WeakMap();
+
+    function rememberPreserved(task) {
+        const style = task.swapSpec.style;
+        if (style !== 'innerMorph' && style !== 'outerMorph') return;
+        const prefix = htmx.config.prefix;
+        const selector = prefix ? `[hx-preserve],[${prefix}preserve]` : '[hx-preserve]';
+        for (const placeholder of task.fragment.querySelectorAll(selector)) {
+            const element = document.getElementById(placeholder.id);
+            const parent = element?.parentElement;
+            if (!parent?.closest('[data-basecoat-component]')) continue;
+            positions.set(placeholder, { element, parent, index: [...parent.childNodes].indexOf(element) });
+        }
+    }
+
+    function restorePreserved(oldNode, newNode) {
+        const missing = [];
+        for (const placeholder of newNode.querySelectorAll('[id]')) {
+            const position = positions.get(placeholder);
+            if (position && oldNode.contains(position.parent)) missing.push(position);
+        }
+        // The response can reorder adjacent preserved siblings. Restore in the original DOM order.
+        missing.sort((a, b) => a.index - b.index);
+        for (const { element, parent, index } of missing) {
+            parent.insertBefore(element, parent.childNodes[index] ?? null);
+        }
+    }
+
     htmx.registerExtension('basecoat-compat', {
-        htmx_before_swap(_element, { ctx }) {
+        htmx_before_swap(_element, { ctx, tasks }) {
             if (leases.has(ctx)) return;
+            for (const task of tasks) rememberPreserved(task);
             const release = deferMutations();
             if (release) leases.set(ctx, release);
         },
@@ -58,6 +89,8 @@
                 const replacement = newNode.cloneNode(true);
                 oldNode.before(replacement);
                 skipped.push([oldNode, replacement]);
+            } else {
+                restorePreserved(oldNode, newNode);
             }
             return false;
         },
