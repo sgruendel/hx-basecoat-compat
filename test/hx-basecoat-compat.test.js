@@ -143,10 +143,16 @@ test('uses Basecoat when it loads after the extension', () => {
 });
 
 test('warns once and swaps normally without basecoat.deferMutations()', () => {
-    const { extension, warnings } = load({});
+    const { extension, warnings, processed } = load({});
     const ctx = {};
+    const root = node({ component: true });
 
     swap(extension, ctx);
+    assert.equal(morph(extension, root, node()), undefined);
+    settle(extension);
+    assert.deepEqual(root.insertedBefore, []);
+    assert.deepEqual(processed, []);
+    assert.equal(root.isConnected, true);
     swap(extension, {});
     finish(extension, ctx);
     assert.equal(warnings.length, 1);
