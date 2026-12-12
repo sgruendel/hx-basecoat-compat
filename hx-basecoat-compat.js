@@ -53,6 +53,7 @@
         },
         htmx_before_morph_node(oldNode, { newNode }) {
             if (!oldNode.matches?.('[data-basecoat-component]')) return;
+            if (typeof window.basecoat?.deferMutations !== 'function') return;
             if (!keepUnchanged(oldNode)) {
                 // Inserted before the old node, the copy leaves the morph's position unchanged, and is in the document
                 // when htmx restores hx-preserve elements.
