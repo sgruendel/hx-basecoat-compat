@@ -43,7 +43,8 @@ The extension leaves a component unchanged, so it doesn't receive the server's c
 ## Requirements
 
 - [htmx](https://four.htmx.org/) 4
-- [basecoat-css](https://www.npmjs.com/package/basecoat-css) 1.4.1 or later, which provides `basecoat.deferMutations()`
+- [basecoat-css](https://www.npmjs.com/package/basecoat-css) 1.4.3 or later. Earlier versions don't re-initialize
+  components that a morph swap replaced.
 
 Without `basecoat.deferMutations()`, the extension logs one warning and leaves swaps unchanged.
 
@@ -100,7 +101,7 @@ does not cover:
 
 `npm test` runs the unit tests and the integration tests, which run the extension with the installed htmx and Basecoat
 core in jsdom. The extension relies on htmx behavior that htmx doesn't document, so CI also runs the tests weekly
-against the latest htmx 4 and Basecoat 1 releases.
+against the latest htmx 4 and Basecoat 1 releases, and against the oldest supported ones.
 
 ## License
 

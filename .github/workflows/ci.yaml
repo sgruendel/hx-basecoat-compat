@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dependencies: [locked, latest]
+        dependencies: [locked, minimum, latest]
 
     steps:
       - name: Check out repository
@@ -28,6 +28,11 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      # Keep in sync with the lower bounds of peerDependencies in package.json.
+      - name: Install the oldest supported htmx and Basecoat
+        if: matrix.dependencies == 'minimum'
+        run: npm install --no-save htmx.org@4.0.0 basecoat-css@1.4.3
 
       - name: Update htmx and Basecoat to their latest releases
         if: matrix.dependencies == 'latest'
